@@ -25,7 +25,7 @@
 #include <vw/Math/BBox.h>
 #include <vw/Image/ImageResource.h>
 
-#include <map>
+#include <limits>
 #include <cmath>
 
 #include <boost/integer_traits.hpp>
@@ -37,9 +37,6 @@ using namespace vw;
 // -----------------------------------------------------------------
 // Section for handling type conversion
 
-
-/// Declare function type: Convert a src value to a dest value
-typedef void (*channel_convert_func)(void* src, void* dest);
 
 /// Apply a cast from the src to the dest types
 template <class SrcT, class DestT>
@@ -73,154 +70,8 @@ void channel_convert_float_to_int(SrcT* src, DestT* dest) {
     *dest = DestT(double(*src) * double(boost::integer_traits<DestT>::const_max));
 }
 
-/// Pointers to two maps:  <type pair> -> conversion function
-/// - One is for rescaling conversions, the other for non-rescaling.
-std::map<std::pair<ChannelTypeEnum,ChannelTypeEnum>,channel_convert_func>
-  *channel_convert_map = 0,
-  *channel_convert_rescale_map = 0;
-
-/// Helper class for adding entries to the two conversion maps mentioned above.
-class ChannelConvertMapEntry {
-private:
-  /// Instantiate the two channel conversion maps mentioned above if they do not exist.
-  void initialize() {
-    if(!channel_convert_map)
-      channel_convert_map = new std::map<std::pair<ChannelTypeEnum,ChannelTypeEnum>,channel_convert_func>();
-    if(!channel_convert_rescale_map)
-      channel_convert_rescale_map = new std::map<std::pair<ChannelTypeEnum,ChannelTypeEnum>,channel_convert_func>();
-  }
-public:
-  /// Load a non-scaling conversion function into the two maps (the same function goes in both).
-  template <class SrcT, class DstT>
-  ChannelConvertMapEntry(void (*func)(SrcT*,DstT*)) {
-    initialize();
-    ChannelTypeEnum src = ChannelTypeID<SrcT>::value;
-    ChannelTypeEnum dst = ChannelTypeID<DstT>::value;
-    channel_convert_map        ->operator[](std::make_pair(src,dst)) = (channel_convert_func)func;
-    channel_convert_rescale_map->operator[](std::make_pair(src,dst)) = (channel_convert_func)func;
-  }
-  /// Load both a non-scaling and rescaling function into the two maps.
-  template <class SrcT, class DstT>
-  ChannelConvertMapEntry(void (*func)(SrcT*,DstT*), void (*rescale_func)(SrcT*,DstT*)) {
-    initialize();
-    ChannelTypeEnum src = ChannelTypeID<SrcT>::value;
-    ChannelTypeEnum dst = ChannelTypeID<DstT>::value;
-    channel_convert_map        ->operator[](std::make_pair(src,dst)) = (channel_convert_func)func;
-    channel_convert_rescale_map->operator[](std::make_pair(src,dst)) = (channel_convert_func)rescale_func;
-  }
-};
-
-// Load up a bunch of generic conversion functions!
-// - Might be better to use a default handler for the most common case.
-ChannelConvertMapEntry _conv_i8i8  (&channel_convert_cast<int8,int8>);
-ChannelConvertMapEntry _conv_i8u8  (&channel_convert_cast<int8,uint8>);
-ChannelConvertMapEntry _conv_i8i16 (&channel_convert_cast<int8,int16>);
-ChannelConvertMapEntry _conv_i8u16 (&channel_convert_cast<int8,uint16>);
-ChannelConvertMapEntry _conv_i8i32 (&channel_convert_cast<int8,int32>);
-ChannelConvertMapEntry _conv_i8u32 (&channel_convert_cast<int8,uint32>);
-ChannelConvertMapEntry _conv_i8i64 (&channel_convert_cast<int8,int64>);
-ChannelConvertMapEntry _conv_i8u64 (&channel_convert_cast<int8,uint64>);
-ChannelConvertMapEntry _conv_i8f32 (&channel_convert_cast<int8,float >, &channel_convert_int_to_float<int8,float>);
-ChannelConvertMapEntry _conv_i8f64 (&channel_convert_cast<int8,double>, &channel_convert_int_to_float<int8,double>);
-ChannelConvertMapEntry _conv_u8i8  (&channel_convert_cast<uint8,int8>);
-ChannelConvertMapEntry _conv_u8u8  (&channel_convert_cast<uint8,uint8>);
-ChannelConvertMapEntry _conv_u8i16 (&channel_convert_cast<uint8,int16>);
-ChannelConvertMapEntry _conv_u8u16 (&channel_convert_cast<uint8,uint16>, &channel_convert_uint8_to_uint16);
-ChannelConvertMapEntry _conv_u8i32 (&channel_convert_cast<uint8,int32>);
-ChannelConvertMapEntry _conv_u8u32 (&channel_convert_cast<uint8,uint32>);
-ChannelConvertMapEntry _conv_u8i64 (&channel_convert_cast<uint8,int64>);
-ChannelConvertMapEntry _conv_u8u64 (&channel_convert_cast<uint8,uint64>);
-ChannelConvertMapEntry _conv_u8f32 (&channel_convert_cast<uint8,float >, &channel_convert_int_to_float<uint8,float>);
-ChannelConvertMapEntry _conv_u8f64 (&channel_convert_cast<uint8,double>, &channel_convert_int_to_float<uint8,double>);
-ChannelConvertMapEntry _conv_i16i8 (&channel_convert_cast<int16,int8>);
-ChannelConvertMapEntry _conv_i16u8 (&channel_convert_cast<int16,uint8>);
-ChannelConvertMapEntry _conv_i16i16(&channel_convert_cast<int16,int16>);
-ChannelConvertMapEntry _conv_i16u16(&channel_convert_cast<int16,uint16>);
-ChannelConvertMapEntry _conv_i16i32(&channel_convert_cast<int16,int32>);
-ChannelConvertMapEntry _conv_i16u32(&channel_convert_cast<int16,uint32>);
-ChannelConvertMapEntry _conv_i16i64(&channel_convert_cast<int16,int64>);
-ChannelConvertMapEntry _conv_i16u64(&channel_convert_cast<int16,uint64>);
-ChannelConvertMapEntry _conv_i16f32(&channel_convert_cast<int16,float >, &channel_convert_int_to_float<int16,float>);
-ChannelConvertMapEntry _conv_i16f64(&channel_convert_cast<int16,double>, &channel_convert_int_to_float<int16,double>);
-ChannelConvertMapEntry _conv_u16i8 (&channel_convert_cast<uint16,int8>);
-ChannelConvertMapEntry _conv_u16u8 (&channel_convert_cast<uint16,uint8>, &channel_convert_uint16_to_uint8);
-ChannelConvertMapEntry _conv_u16i16(&channel_convert_cast<uint16,int16>);
-ChannelConvertMapEntry _conv_u16u16(&channel_convert_cast<uint16,uint16>);
-ChannelConvertMapEntry _conv_u16i32(&channel_convert_cast<uint16,int32>);
-ChannelConvertMapEntry _conv_u16u32(&channel_convert_cast<uint16,uint32>);
-ChannelConvertMapEntry _conv_u16i64(&channel_convert_cast<uint16,int64>);
-ChannelConvertMapEntry _conv_u16u64(&channel_convert_cast<uint16,uint64>);
-ChannelConvertMapEntry _conv_u16f32(&channel_convert_cast<uint16,float >, &channel_convert_int_to_float<uint16,float>);
-ChannelConvertMapEntry _conv_u16f64(&channel_convert_cast<uint16,double>, &channel_convert_int_to_float<uint16,double>);
-ChannelConvertMapEntry _conv_i32i8 (&channel_convert_cast<int32,int8>);
-ChannelConvertMapEntry _conv_i32u8 (&channel_convert_cast<int32,uint8>);
-ChannelConvertMapEntry _conv_i32i16(&channel_convert_cast<int32,int16>);
-ChannelConvertMapEntry _conv_i32u16(&channel_convert_cast<int32,uint16>);
-ChannelConvertMapEntry _conv_i32i32(&channel_convert_cast<int32,int32>);
-ChannelConvertMapEntry _conv_i32u32(&channel_convert_cast<int32,uint32>);
-ChannelConvertMapEntry _conv_i32i64(&channel_convert_cast<int32,int64>);
-ChannelConvertMapEntry _conv_i32u64(&channel_convert_cast<int32,uint64>);
-ChannelConvertMapEntry _conv_i32f32(&channel_convert_cast<int32,float >, &channel_convert_int_to_float<int32,float>);
-ChannelConvertMapEntry _conv_i32f64(&channel_convert_cast<int32,double>, &channel_convert_int_to_float<int32,double>);
-ChannelConvertMapEntry _conv_u32i8 (&channel_convert_cast<uint32,int8>);
-ChannelConvertMapEntry _conv_u32u8 (&channel_convert_cast<uint32,uint8>);
-ChannelConvertMapEntry _conv_u32i16(&channel_convert_cast<uint32,int16>);
-ChannelConvertMapEntry _conv_u32u16(&channel_convert_cast<uint32,uint16>);
-ChannelConvertMapEntry _conv_u32i32(&channel_convert_cast<uint32,int32>);
-ChannelConvertMapEntry _conv_u32u32(&channel_convert_cast<uint32,uint32>);
-ChannelConvertMapEntry _conv_u32i64(&channel_convert_cast<uint32,int64>);
-ChannelConvertMapEntry _conv_u32u64(&channel_convert_cast<uint32,uint64>);
-ChannelConvertMapEntry _conv_u32f32(&channel_convert_cast<uint32,float >, &channel_convert_int_to_float<uint32,float>);
-ChannelConvertMapEntry _conv_u32f64(&channel_convert_cast<uint32,double>, &channel_convert_int_to_float<uint32,double>);
-ChannelConvertMapEntry _conv_i64i8 (&channel_convert_cast<int64,int8>);
-ChannelConvertMapEntry _conv_i64u8 (&channel_convert_cast<int64,uint8>);
-ChannelConvertMapEntry _conv_i64i16(&channel_convert_cast<int64,int16>);
-ChannelConvertMapEntry _conv_i64u16(&channel_convert_cast<int64,uint16>);
-ChannelConvertMapEntry _conv_i64i32(&channel_convert_cast<int64,int32>);
-ChannelConvertMapEntry _conv_i64u32(&channel_convert_cast<int64,uint32>);
-ChannelConvertMapEntry _conv_i64i64(&channel_convert_cast<int64,int64>);
-ChannelConvertMapEntry _conv_i64u64(&channel_convert_cast<int64,uint64>);
-ChannelConvertMapEntry _conv_i64f32(&channel_convert_cast<int64,float >, &channel_convert_int_to_float<int64,float>);
-ChannelConvertMapEntry _conv_i64f64(&channel_convert_cast<int64,double>, &channel_convert_int_to_float<int64,double>);
-ChannelConvertMapEntry _conv_u64i8 (&channel_convert_cast<uint64,int8>);
-ChannelConvertMapEntry _conv_u64u8 (&channel_convert_cast<uint64,uint8>);
-ChannelConvertMapEntry _conv_u64i16(&channel_convert_cast<uint64,int16>);
-ChannelConvertMapEntry _conv_u64u16(&channel_convert_cast<uint64,uint16>);
-ChannelConvertMapEntry _conv_u64i32(&channel_convert_cast<uint64,int32>);
-ChannelConvertMapEntry _conv_u64u32(&channel_convert_cast<uint64,uint32>);
-ChannelConvertMapEntry _conv_u64i64(&channel_convert_cast<uint64,int64>);
-ChannelConvertMapEntry _conv_u64u64(&channel_convert_cast<uint64,uint64>);
-ChannelConvertMapEntry _conv_u64f32(&channel_convert_cast<uint64,float >, &channel_convert_int_to_float<uint64,float >);
-ChannelConvertMapEntry _conv_u64f64(&channel_convert_cast<uint64,double>, &channel_convert_int_to_float<uint64,double>);
-ChannelConvertMapEntry _conv_f32i8 (&channel_convert_cast<float, int8 >, &channel_convert_float_to_int<float, int8>);
-ChannelConvertMapEntry _conv_f32u8 (&channel_convert_cast<float,uint8 >, &channel_convert_float_to_int<float,uint8>);
-ChannelConvertMapEntry _conv_f32i16(&channel_convert_cast<float, int16>, &channel_convert_float_to_int<float, int16>);
-ChannelConvertMapEntry _conv_f32u16(&channel_convert_cast<float,uint16>, &channel_convert_float_to_int<float,uint16>);
-ChannelConvertMapEntry _conv_f32i32(&channel_convert_cast<float, int32>, &channel_convert_float_to_int<float, int32>);
-ChannelConvertMapEntry _conv_f32u32(&channel_convert_cast<float,uint32>, &channel_convert_float_to_int<float,uint32>);
-ChannelConvertMapEntry _conv_f32i64(&channel_convert_cast<float, int64>, &channel_convert_float_to_int<float, int64>);
-ChannelConvertMapEntry _conv_f32u64(&channel_convert_cast<float,uint64>, &channel_convert_float_to_int<float,uint64>);
-ChannelConvertMapEntry _conv_f32f32(&channel_convert_cast<float,float >);
-ChannelConvertMapEntry _conv_f32f64(&channel_convert_cast<float,double>);
-ChannelConvertMapEntry _conv_f64i8 (&channel_convert_cast<double, int8 >, &channel_convert_float_to_int<double, int8>);
-ChannelConvertMapEntry _conv_f64u8 (&channel_convert_cast<double,uint8 >, &channel_convert_float_to_int<double,uint8>);
-ChannelConvertMapEntry _conv_f64i16(&channel_convert_cast<double, int16>, &channel_convert_float_to_int<double, int16>);
-ChannelConvertMapEntry _conv_f64u16(&channel_convert_cast<double,uint16>, &channel_convert_float_to_int<double,uint16>);
-ChannelConvertMapEntry _conv_f64i32(&channel_convert_cast<double, int32>, &channel_convert_float_to_int<double, int32>);
-ChannelConvertMapEntry _conv_f64u32(&channel_convert_cast<double,uint32>, &channel_convert_float_to_int<double,uint32>);
-ChannelConvertMapEntry _conv_f64i64(&channel_convert_cast<double, int64>, &channel_convert_float_to_int<double, int64>);
-ChannelConvertMapEntry _conv_f64u64(&channel_convert_cast<double,uint64>, &channel_convert_float_to_int<double,uint64>);
-ChannelConvertMapEntry _conv_f64f32(&channel_convert_cast<double,float >);
-ChannelConvertMapEntry _conv_f64f64(&channel_convert_cast<double,double>);
-
 //------------------------------------------------------------------------------------
 // Section for assigning max value
-
-// Each of these sections of code can be replaced with simpler functions
-//  incorporating a switch statement: ChannelTypeEnum -> function call
-
-// Function type: Assigns a channel the maximum value
-typedef void (*channel_set_max_func)(void* dest);
 
 // Implementation for any integer
 template <class DestT>
@@ -233,38 +84,8 @@ void channel_set_max_float(DestT* dest) {
   *dest = DestT(1.0);
 }
 
-// The map, class, and entry setting mirror the previous section.
-
-std::map<ChannelTypeEnum,channel_set_max_func> *channel_set_max_map = 0;
-
-class ChannelSetMaxMapEntry {
-public:
-  template <class DstT>
-  ChannelSetMaxMapEntry(void (*func)(DstT*)) {
-    if(!channel_set_max_map)
-      channel_set_max_map = new std::map<ChannelTypeEnum,channel_set_max_func>();
-    ChannelTypeEnum dst = ChannelTypeID<DstT>::value;
-    channel_set_max_map->operator[](dst) = (channel_set_max_func)func;
-  }
-};
-
-ChannelSetMaxMapEntry _setmax_i8 (&channel_set_max_int<int8  >);
-ChannelSetMaxMapEntry _setmax_u8 (&channel_set_max_int<uint8 >);
-ChannelSetMaxMapEntry _setmax_i16(&channel_set_max_int<int16 >);
-ChannelSetMaxMapEntry _setmax_u16(&channel_set_max_int<uint16>);
-ChannelSetMaxMapEntry _setmax_i32(&channel_set_max_int<int32 >);
-ChannelSetMaxMapEntry _setmax_u32(&channel_set_max_int<uint32>);
-ChannelSetMaxMapEntry _setmax_i64(&channel_set_max_int<int64 >);
-ChannelSetMaxMapEntry _setmax_u64(&channel_set_max_int<uint64>);
-ChannelSetMaxMapEntry _setmax_f32(&channel_set_max_float<float >);
-ChannelSetMaxMapEntry _setmax_f64(&channel_set_max_float<double>);
-
 //------------------------------------------------------------------------------------
 // Section for averaging channels
-
-// Channel Average:
-//   Reduces a number of channels into one by averaging
-typedef void (*channel_average_func)(void* src, void* dest, int32 len);
 
 template <class T>
 void channel_average(T* src, T* dest, int32 len) {
@@ -273,39 +94,8 @@ void channel_average(T* src, T* dest, int32 len) {
   *dest = accum / len;
 }
 
-// The map, class, and entry setting mirror the previous section.
-
-std::map<ChannelTypeEnum,channel_average_func> *channel_average_map = 0;
-
-class ChannelAverageMapEntry {
-public:
-  template <class T>
-  ChannelAverageMapEntry(void (*func)(T*,T*,int32)) {
-    if(!channel_average_map)
-      channel_average_map = new std::map<ChannelTypeEnum,channel_average_func>();
-    ChannelTypeEnum ctid = ChannelTypeID<T>::value;
-    channel_average_map->operator[](ctid) = (channel_average_func)func;
-  }
-};
-
-ChannelAverageMapEntry _average_i8 (&channel_average<int8>);
-ChannelAverageMapEntry _average_u8 (&channel_average<uint8>);
-ChannelAverageMapEntry _average_i16(&channel_average<int16>);
-ChannelAverageMapEntry _average_u16(&channel_average<uint16>);
-ChannelAverageMapEntry _average_i32(&channel_average<int32>);
-ChannelAverageMapEntry _average_u32(&channel_average<uint32>);
-ChannelAverageMapEntry _average_i64(&channel_average<int64>);
-ChannelAverageMapEntry _average_u64(&channel_average<uint64>);
-ChannelAverageMapEntry _average_f32(&channel_average<float>);
-ChannelAverageMapEntry _average_f64(&channel_average<double>);
-
-
 //------------------------------------------------------------------------------------
 // Premultiply section
-
-// Channel Premultiply:
-//   Applies the Alpha Channel to the rest of the channels:
-typedef void (*channel_premultiply_func)(void* src, void* dst, int32 len);
 
 template <class T>
 void channel_premultiply_int(T* src, T* dst, int32 len) {
@@ -321,38 +111,8 @@ void channel_premultiply_float(T* src, T* dst, int32 len) {
   dst[len-1] = src[len-1];
 }
 
-// The map, class, and entry setting mirror the previous section.
-
-std::map<ChannelTypeEnum,channel_premultiply_func> *channel_premultiply_map = 0;
-
-class ChannelPremultiplyMapEntry {
-public:
-  template <class T>
-  ChannelPremultiplyMapEntry(void (*func)(T*,T*,int32)) {
-    if(!channel_premultiply_map)
-      channel_premultiply_map = new std::map<ChannelTypeEnum,channel_premultiply_func>();
-    ChannelTypeEnum ctid = ChannelTypeID<T>::value;
-    channel_premultiply_map->operator[](ctid) = (channel_premultiply_func)func;
-  }
-};
-
-ChannelPremultiplyMapEntry _premultiply_i8 (&channel_premultiply_int<int8>);
-ChannelPremultiplyMapEntry _premultiply_u8 (&channel_premultiply_int<uint8>);
-ChannelPremultiplyMapEntry _premultiply_i16(&channel_premultiply_int<int16>);
-ChannelPremultiplyMapEntry _premultiply_u16(&channel_premultiply_int<uint16>);
-ChannelPremultiplyMapEntry _premultiply_i32(&channel_premultiply_int<int32>);
-ChannelPremultiplyMapEntry _premultiply_u32(&channel_premultiply_int<uint32>);
-ChannelPremultiplyMapEntry _premultiply_i64(&channel_premultiply_int<int64>);
-ChannelPremultiplyMapEntry _premultiply_u64(&channel_premultiply_int<uint64>);
-ChannelPremultiplyMapEntry _premultiply_f32(&channel_premultiply_float<float>);
-ChannelPremultiplyMapEntry _premultiply_f64(&channel_premultiply_float<double>);
-
 //-----------------------------------------------------------------
 // Unpremultiply section
-
-/// Channel Unpremultiply:
-///   Removes the premultiply of alpha to other channels:
-typedef void (*channel_unpremultiply_func)(void* src, void* dst, int32 len);
 
 template <class T>
 void channel_unpremultiply_int(T* src, T* dst, int32 len) {
@@ -368,31 +128,178 @@ void channel_unpremultiply_float(T* src, T* dst, int32 len) {
   dst[len-1] = src[len-1];
 }
 
-// The map, class, and entry setting mirror the previous section.
+namespace {
 
-std::map<ChannelTypeEnum,channel_unpremultiply_func> *channel_unpremultiply_map = 0;
+bool is_supported_channel_type(ChannelTypeEnum type) {
+  switch (type) {
+    case VW_CHANNEL_INT8:
+    case VW_CHANNEL_UINT8:
+    case VW_CHANNEL_INT16:
+    case VW_CHANNEL_UINT16:
+    case VW_CHANNEL_INT32:
+    case VW_CHANNEL_UINT32:
+    case VW_CHANNEL_INT64:
+    case VW_CHANNEL_UINT64:
+    case VW_CHANNEL_FLOAT32:
+    case VW_CHANNEL_FLOAT64:
+      return true;
+    default:
+      return false;
+  }
+}
 
-class ChannelUnpremultiplyMapEntry {
-public:
-  template <class T>
-  ChannelUnpremultiplyMapEntry(void (*func)(T*,T*,int32)) {
-    if(!channel_unpremultiply_map)
-      channel_unpremultiply_map = new std::map<ChannelTypeEnum,channel_unpremultiply_func>();
-    ChannelTypeEnum ctid = ChannelTypeID<T>::value;
-    channel_unpremultiply_map->operator[](ctid) = (channel_unpremultiply_func)func;
+template <class SrcT, class DstT,
+          bool SrcIsFloat = !std::numeric_limits<SrcT>::is_integer,
+          bool DstIsFloat = !std::numeric_limits<DstT>::is_integer>
+struct ChannelConverter {
+  static void apply(SrcT* src, DstT* dst, bool /*rescale*/) {
+    channel_convert_cast(src, dst);
   }
 };
 
-ChannelUnpremultiplyMapEntry _unpremultiply_i8 (&channel_unpremultiply_int<int8>);
-ChannelUnpremultiplyMapEntry _unpremultiply_u8 (&channel_unpremultiply_int<uint8>);
-ChannelUnpremultiplyMapEntry _unpremultiply_i16(&channel_unpremultiply_int<int16>);
-ChannelUnpremultiplyMapEntry _unpremultiply_u16(&channel_unpremultiply_int<uint16>);
-ChannelUnpremultiplyMapEntry _unpremultiply_i32(&channel_unpremultiply_int<int32>);
-ChannelUnpremultiplyMapEntry _unpremultiply_u32(&channel_unpremultiply_int<uint32>);
-ChannelUnpremultiplyMapEntry _unpremultiply_i64(&channel_unpremultiply_int<int64>);
-ChannelUnpremultiplyMapEntry _unpremultiply_u64(&channel_unpremultiply_int<uint64>);
-ChannelUnpremultiplyMapEntry _unpremultiply_f32(&channel_unpremultiply_float<float>);
-ChannelUnpremultiplyMapEntry _unpremultiply_f64(&channel_unpremultiply_float<double>);
+template <class SrcT, class DstT>
+struct ChannelConverter<SrcT, DstT, false, true> {
+  static void apply(SrcT* src, DstT* dst, bool rescale) {
+    if (rescale)
+      channel_convert_int_to_float(src, dst);
+    else
+      channel_convert_cast(src, dst);
+  }
+};
+
+template <class SrcT, class DstT>
+struct ChannelConverter<SrcT, DstT, true, false> {
+  static void apply(SrcT* src, DstT* dst, bool rescale) {
+    if (rescale)
+      channel_convert_float_to_int(src, dst);
+    else
+      channel_convert_cast(src, dst);
+  }
+};
+
+template <>
+struct ChannelConverter<uint8, uint16, false, false> {
+  static void apply(uint8* src, uint16* dst, bool rescale) {
+    if (rescale)
+      channel_convert_uint8_to_uint16(src, dst);
+    else
+      channel_convert_cast(src, dst);
+  }
+};
+
+template <>
+struct ChannelConverter<uint16, uint8, false, false> {
+  static void apply(uint16* src, uint8* dst, bool rescale) {
+    if (rescale)
+      channel_convert_uint16_to_uint8(src, dst);
+    else
+      channel_convert_cast(src, dst);
+  }
+};
+
+template <class SrcT>
+void dispatch_channel_convert_dst(ChannelTypeEnum dst_type, bool rescale,
+                                  SrcT* src, void* dst) {
+  switch (dst_type) {
+    case VW_CHANNEL_INT8:    ChannelConverter<SrcT, int8>::apply(src, static_cast<int8*>(dst), rescale); break;
+    case VW_CHANNEL_UINT8:   ChannelConverter<SrcT, uint8>::apply(src, static_cast<uint8*>(dst), rescale); break;
+    case VW_CHANNEL_INT16:   ChannelConverter<SrcT, int16>::apply(src, static_cast<int16*>(dst), rescale); break;
+    case VW_CHANNEL_UINT16:  ChannelConverter<SrcT, uint16>::apply(src, static_cast<uint16*>(dst), rescale); break;
+    case VW_CHANNEL_INT32:   ChannelConverter<SrcT, int32>::apply(src, static_cast<int32*>(dst), rescale); break;
+    case VW_CHANNEL_UINT32:  ChannelConverter<SrcT, uint32>::apply(src, static_cast<uint32*>(dst), rescale); break;
+    case VW_CHANNEL_INT64:   ChannelConverter<SrcT, int64>::apply(src, static_cast<int64*>(dst), rescale); break;
+    case VW_CHANNEL_UINT64:  ChannelConverter<SrcT, uint64>::apply(src, static_cast<uint64*>(dst), rescale); break;
+    case VW_CHANNEL_FLOAT32: ChannelConverter<SrcT, float>::apply(src, static_cast<float*>(dst), rescale); break;
+    case VW_CHANNEL_FLOAT64: ChannelConverter<SrcT, double>::apply(src, static_cast<double*>(dst), rescale); break;
+    default: break;
+  }
+}
+
+void dispatch_channel_convert(ChannelTypeEnum src_type, ChannelTypeEnum dst_type,
+                              bool rescale, void* src, void* dst) {
+  switch (src_type) {
+    case VW_CHANNEL_INT8:    dispatch_channel_convert_dst(dst_type, rescale, static_cast<int8*>(src), dst); break;
+    case VW_CHANNEL_UINT8:   dispatch_channel_convert_dst(dst_type, rescale, static_cast<uint8*>(src), dst); break;
+    case VW_CHANNEL_INT16:   dispatch_channel_convert_dst(dst_type, rescale, static_cast<int16*>(src), dst); break;
+    case VW_CHANNEL_UINT16:  dispatch_channel_convert_dst(dst_type, rescale, static_cast<uint16*>(src), dst); break;
+    case VW_CHANNEL_INT32:   dispatch_channel_convert_dst(dst_type, rescale, static_cast<int32*>(src), dst); break;
+    case VW_CHANNEL_UINT32:  dispatch_channel_convert_dst(dst_type, rescale, static_cast<uint32*>(src), dst); break;
+    case VW_CHANNEL_INT64:   dispatch_channel_convert_dst(dst_type, rescale, static_cast<int64*>(src), dst); break;
+    case VW_CHANNEL_UINT64:  dispatch_channel_convert_dst(dst_type, rescale, static_cast<uint64*>(src), dst); break;
+    case VW_CHANNEL_FLOAT32: dispatch_channel_convert_dst(dst_type, rescale, static_cast<float*>(src), dst); break;
+    case VW_CHANNEL_FLOAT64: dispatch_channel_convert_dst(dst_type, rescale, static_cast<double*>(src), dst); break;
+    default: break;
+  }
+}
+
+void dispatch_channel_set_max(ChannelTypeEnum dst_type, void* dst) {
+  switch (dst_type) {
+    case VW_CHANNEL_INT8:    channel_set_max_int(static_cast<int8*>(dst)); break;
+    case VW_CHANNEL_UINT8:   channel_set_max_int(static_cast<uint8*>(dst)); break;
+    case VW_CHANNEL_INT16:   channel_set_max_int(static_cast<int16*>(dst)); break;
+    case VW_CHANNEL_UINT16:  channel_set_max_int(static_cast<uint16*>(dst)); break;
+    case VW_CHANNEL_INT32:   channel_set_max_int(static_cast<int32*>(dst)); break;
+    case VW_CHANNEL_UINT32:  channel_set_max_int(static_cast<uint32*>(dst)); break;
+    case VW_CHANNEL_INT64:   channel_set_max_int(static_cast<int64*>(dst)); break;
+    case VW_CHANNEL_UINT64:  channel_set_max_int(static_cast<uint64*>(dst)); break;
+    case VW_CHANNEL_FLOAT32: channel_set_max_float(static_cast<float*>(dst)); break;
+    case VW_CHANNEL_FLOAT64: channel_set_max_float(static_cast<double*>(dst)); break;
+    default: break;
+  }
+}
+
+void dispatch_channel_average(ChannelTypeEnum type, void* src, void* dst,
+                              int32 len) {
+  switch (type) {
+    case VW_CHANNEL_INT8:    channel_average(static_cast<int8*>(src), static_cast<int8*>(dst), len); break;
+    case VW_CHANNEL_UINT8:   channel_average(static_cast<uint8*>(src), static_cast<uint8*>(dst), len); break;
+    case VW_CHANNEL_INT16:   channel_average(static_cast<int16*>(src), static_cast<int16*>(dst), len); break;
+    case VW_CHANNEL_UINT16:  channel_average(static_cast<uint16*>(src), static_cast<uint16*>(dst), len); break;
+    case VW_CHANNEL_INT32:   channel_average(static_cast<int32*>(src), static_cast<int32*>(dst), len); break;
+    case VW_CHANNEL_UINT32:  channel_average(static_cast<uint32*>(src), static_cast<uint32*>(dst), len); break;
+    case VW_CHANNEL_INT64:   channel_average(static_cast<int64*>(src), static_cast<int64*>(dst), len); break;
+    case VW_CHANNEL_UINT64:  channel_average(static_cast<uint64*>(src), static_cast<uint64*>(dst), len); break;
+    case VW_CHANNEL_FLOAT32: channel_average(static_cast<float*>(src), static_cast<float*>(dst), len); break;
+    case VW_CHANNEL_FLOAT64: channel_average(static_cast<double*>(src), static_cast<double*>(dst), len); break;
+    default: break;
+  }
+}
+
+void dispatch_channel_premultiply(ChannelTypeEnum type, void* src, void* dst,
+                                  int32 len) {
+  switch (type) {
+    case VW_CHANNEL_INT8:    channel_premultiply_int(static_cast<int8*>(src), static_cast<int8*>(dst), len); break;
+    case VW_CHANNEL_UINT8:   channel_premultiply_int(static_cast<uint8*>(src), static_cast<uint8*>(dst), len); break;
+    case VW_CHANNEL_INT16:   channel_premultiply_int(static_cast<int16*>(src), static_cast<int16*>(dst), len); break;
+    case VW_CHANNEL_UINT16:  channel_premultiply_int(static_cast<uint16*>(src), static_cast<uint16*>(dst), len); break;
+    case VW_CHANNEL_INT32:   channel_premultiply_int(static_cast<int32*>(src), static_cast<int32*>(dst), len); break;
+    case VW_CHANNEL_UINT32:  channel_premultiply_int(static_cast<uint32*>(src), static_cast<uint32*>(dst), len); break;
+    case VW_CHANNEL_INT64:   channel_premultiply_int(static_cast<int64*>(src), static_cast<int64*>(dst), len); break;
+    case VW_CHANNEL_UINT64:  channel_premultiply_int(static_cast<uint64*>(src), static_cast<uint64*>(dst), len); break;
+    case VW_CHANNEL_FLOAT32: channel_premultiply_float(static_cast<float*>(src), static_cast<float*>(dst), len); break;
+    case VW_CHANNEL_FLOAT64: channel_premultiply_float(static_cast<double*>(src), static_cast<double*>(dst), len); break;
+    default: break;
+  }
+}
+
+void dispatch_channel_unpremultiply(ChannelTypeEnum type, void* src, void* dst,
+                                    int32 len) {
+  switch (type) {
+    case VW_CHANNEL_INT8:    channel_unpremultiply_int(static_cast<int8*>(src), static_cast<int8*>(dst), len); break;
+    case VW_CHANNEL_UINT8:   channel_unpremultiply_int(static_cast<uint8*>(src), static_cast<uint8*>(dst), len); break;
+    case VW_CHANNEL_INT16:   channel_unpremultiply_int(static_cast<int16*>(src), static_cast<int16*>(dst), len); break;
+    case VW_CHANNEL_UINT16:  channel_unpremultiply_int(static_cast<uint16*>(src), static_cast<uint16*>(dst), len); break;
+    case VW_CHANNEL_INT32:   channel_unpremultiply_int(static_cast<int32*>(src), static_cast<int32*>(dst), len); break;
+    case VW_CHANNEL_UINT32:  channel_unpremultiply_int(static_cast<uint32*>(src), static_cast<uint32*>(dst), len); break;
+    case VW_CHANNEL_INT64:   channel_unpremultiply_int(static_cast<int64*>(src), static_cast<int64*>(dst), len); break;
+    case VW_CHANNEL_UINT64:  channel_unpremultiply_int(static_cast<uint64*>(src), static_cast<uint64*>(dst), len); break;
+    case VW_CHANNEL_FLOAT32: channel_unpremultiply_float(static_cast<float*>(src), static_cast<float*>(dst), len); break;
+    case VW_CHANNEL_FLOAT64: channel_unpremultiply_float(static_cast<double*>(src), static_cast<double*>(dst), len); break;
+    default: break;
+  }
+}
+
+} // namespace
 
 
 //-----------------------------------------------------------------------------------------
@@ -483,18 +390,10 @@ void vw::convert(ImageBuffer const& dst, ImageBuffer const& src, bool rescale) {
   bool add_alpha  = src_channels%2==1 && dst_channels%2==0;
   bool copy_alpha = src_channels!=dst_channels && src_channels%2==0 && dst_channels%2==0;
 
-  // Get handler functions for all of the input data types.
-  // - This could be replaced with function calls containing a switch statement.
-  channel_convert_func conv_func = rescale
-    ? channel_convert_rescale_map->operator[](std::make_pair(src.format.channel_type,dst.format.channel_type))
-    : channel_convert_map->operator[](std::make_pair(src.format.channel_type,dst.format.channel_type));
-  channel_set_max_func  max_func = channel_set_max_map->operator[](dst.format.channel_type);
-  channel_average_func       avg_func               = channel_average_map->operator[](dst.format.channel_type);
-  channel_unpremultiply_func unpremultiply_src_func = channel_unpremultiply_map->operator[](src.format.channel_type);
-  channel_premultiply_func   premultiply_src_func   = channel_premultiply_map->operator[](src.format.channel_type);
-  channel_premultiply_func   premultiply_dst_func   = channel_premultiply_map->operator[](dst.format.channel_type);
-  if(!conv_func || !max_func || !avg_func || !unpremultiply_src_func || !premultiply_dst_func || !premultiply_src_func)
-    vw_throw(NoImplErr() << "Unsupported channel type combination in convert (" << src.format.channel_type << ", " << dst.format.channel_type << ")!");
+  const ChannelTypeEnum src_type = src.format.channel_type;
+  const ChannelTypeEnum dst_type = dst.format.channel_type;
+  if(!is_supported_channel_type(src_type) || !is_supported_channel_type(dst_type))
+    vw_throw(NoImplErr() << "Unsupported channel type combination in convert (" << src_type << ", " << dst_type << ")!");
 
   int32 max_channels = std::max(src_channels, dst_channels);
 
@@ -517,61 +416,61 @@ void vw::convert(ImageBuffer const& dst, ImageBuffer const& src, bool rescale) {
         uint8 *src_ptr = src_ptr_c;
         uint8 *dst_ptr = dst_ptr_c;
         if(unpremultiply_src) {
-          unpremultiply_src_func(src_ptr, src_buf.get(), src_channels);
+          dispatch_channel_unpremultiply(src_type, src_ptr, src_buf.get(), src_channels);
           src_ptr = src_buf.get();
         }
         else if(premultiply_src) {
-          premultiply_src_func(src_ptr, src_buf.get(), src_channels);
+          dispatch_channel_premultiply(src_type, src_ptr, src_buf.get(), src_channels);
           src_ptr = src_buf.get();
         }
 
         // Copy/convert, unrolling the common multi-channel cases
         if(copy_length==4) {
-          conv_func(src_ptr,                dst_ptr);
-          conv_func(src_ptr+  src_chstride, dst_ptr+  dst_chstride);
-          conv_func(src_ptr+2*src_chstride, dst_ptr+2*dst_chstride);
-          conv_func(src_ptr+3*src_chstride, dst_ptr+3*dst_chstride);
+          dispatch_channel_convert(src_type, dst_type, rescale, src_ptr,                dst_ptr);
+          dispatch_channel_convert(src_type, dst_type, rescale, src_ptr+  src_chstride, dst_ptr+  dst_chstride);
+          dispatch_channel_convert(src_type, dst_type, rescale, src_ptr+2*src_chstride, dst_ptr+2*dst_chstride);
+          dispatch_channel_convert(src_type, dst_type, rescale, src_ptr+3*src_chstride, dst_ptr+3*dst_chstride);
         }
         else if(copy_length==3) {
-          conv_func(src_ptr,                dst_ptr);
-          conv_func(src_ptr+  src_chstride, dst_ptr+  dst_chstride);
-          conv_func(src_ptr+2*src_chstride, dst_ptr+2*dst_chstride);
+          dispatch_channel_convert(src_type, dst_type, rescale, src_ptr,                dst_ptr);
+          dispatch_channel_convert(src_type, dst_type, rescale, src_ptr+  src_chstride, dst_ptr+  dst_chstride);
+          dispatch_channel_convert(src_type, dst_type, rescale, src_ptr+2*src_chstride, dst_ptr+2*dst_chstride);
         }
         else if(copy_length==2) {
-          conv_func(src_ptr,              dst_ptr);
-          conv_func(src_ptr+src_chstride, dst_ptr+dst_chstride);
+          dispatch_channel_convert(src_type, dst_type, rescale, src_ptr,              dst_ptr);
+          dispatch_channel_convert(src_type, dst_type, rescale, src_ptr+src_chstride, dst_ptr+dst_chstride);
         }
         else if(copy_length==1) {
-          conv_func(src_ptr, dst_ptr);
+          dispatch_channel_convert(src_type, dst_type, rescale, src_ptr, dst_ptr);
         }
         else {
           for(int32 ch=0; ch<copy_length; ++ch) {
-            conv_func(src_ptr+ch*src_chstride, dst_ptr+ch*dst_chstride);
+            dispatch_channel_convert(src_type, dst_type, rescale, src_ptr+ch*src_chstride, dst_ptr+ch*dst_chstride);
           }
         }
 
         // Handle the special pixel format conversions
         if(triplicate) {
           // Duplicate the input channel twice more
-          conv_func(src_ptr, dst_ptr+  dst_chstride);
-          conv_func(src_ptr, dst_ptr+2*dst_chstride);
+          dispatch_channel_convert(src_type, dst_type, rescale, src_ptr, dst_ptr+  dst_chstride);
+          dispatch_channel_convert(src_type, dst_type, rescale, src_ptr, dst_ptr+2*dst_chstride);
         }
         else if(average) {
           for(int32 ch=0; ch<3; ++ch) {
-            conv_func(src_ptr+ch*src_chstride, dst_buf.get()+ch*dst_chstride);
+            dispatch_channel_convert(src_type, dst_type, rescale, src_ptr+ch*src_chstride, dst_buf.get()+ch*dst_chstride);
           }
-         avg_func(dst_buf.get(), dst_ptr, 3);
+          dispatch_channel_average(dst_type, dst_buf.get(), dst_ptr, 3);
         }
         if(copy_alpha) {
-          conv_func(src_ptr+(src_channels-1)*src_chstride, dst_ptr+(dst_channels-1)*dst_chstride);
+          dispatch_channel_convert(src_type, dst_type, rescale, src_ptr+(src_channels-1)*src_chstride, dst_ptr+(dst_channels-1)*dst_chstride);
         }
         else if(add_alpha) {
-          max_func(dst_ptr+(dst_channels-1)*dst_chstride);
+          dispatch_channel_set_max(dst_type, dst_ptr+(dst_channels-1)*dst_chstride);
         }
 
         // Finally, adjust destination premultiplication if needed
         if(premultiply_dst) {
-          premultiply_dst_func(dst_ptr, dst_ptr, dst_channels);
+          dispatch_channel_premultiply(dst_type, dst_ptr, dst_ptr, dst_channels);
         }
         // Advance pointers by the appropriate size in bytes
         src_ptr_c += src.cstride;
@@ -643,9 +542,7 @@ void vw::can_convert(ImageFormat const& dst, ImageFormat const& src) {
     }
   }
 
-  channel_convert_func conv_func = channel_convert_map->operator[](std::make_pair(src.channel_type,dst.channel_type));
-  channel_set_max_func max_func  = channel_set_max_map->operator[](dst.channel_type);
-  if(!conv_func || !max_func)
+  if(!is_supported_channel_type(src.channel_type) || !is_supported_channel_type(dst.channel_type))
     vw_throw(NoImplErr() << "Unsupported channel type combination in convert (" 
                          << src.channel_type << ", " << dst.channel_type << ")!");
 
